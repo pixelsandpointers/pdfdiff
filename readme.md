@@ -26,10 +26,10 @@ For directories and branches, the file containing `\documentclass` is used as th
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--add-color <COLOR>` | `green!50!black` | Colour for inserted text |
-| `--del-color <COLOR>` | `red` | Colour for deleted text |
+| `--add-color <COLOUR>` | `green!50!black` | Colour for inserted text |
+| `--del-color <COLOUR>` | `red` | Colour for deleted text |
 
-Colors accept any [`xcolor`](https://ctan.org/pkg/xcolor) expression: named colors (`blue`, `orange`), DVIPSNames (`NavyBlue`, `ForestGreen`), or mixed expressions (`red!70!black`, `blue!50!white`).
+Colours accept any [`xcolor`](https://ctan.org/pkg/xcolor) expression: named colours (`blue`, `orange`), DVIPSNames (`NavyBlue`, `ForestGreen`), or mixed expressions (`red!70!black`, `blue!50!white`).
 
 ### Examples
 
