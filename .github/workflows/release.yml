@@ -2,14 +2,44 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths: ['Cargo.toml']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      exists: ${{ steps.exists.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version from Cargo.toml
+        id: version
+        run: |
+          VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "tag=v$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Check if release already exists
+        id: exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" &>/dev/null; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.exists == 'false'
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -54,10 +84,9 @@ jobs:
       - name: Package (Unix)
         if: matrix.archive == 'tar.gz'
         run: |
-          bin=pdfdiff
-          dir="$bin-${{ github.ref_name }}-${{ matrix.target }}"
+          dir="pdfdiff-${{ needs.check.outputs.tag }}-${{ matrix.target }}"
           mkdir "$dir"
-          cp "target/${{ matrix.target }}/release/$bin" "$dir/"
+          cp "target/${{ matrix.target }}/release/pdfdiff" "$dir/"
           cp readme.md LICENSE-MIT LICENSE-APACHE "$dir/"
           tar czf "$dir.tar.gz" "$dir"
           echo "ASSET=$dir.tar.gz" >> $GITHUB_ENV
@@ -66,23 +95,20 @@ jobs:
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
-          $bin = "pdfdiff"
-          $dir = "$bin-${{ github.ref_name }}-${{ matrix.target }}"
+          $dir = "pdfdiff-${{ needs.check.outputs.tag }}-${{ matrix.target }}"
           New-Item -ItemType Directory $dir
-          Copy-Item "target/${{ matrix.target }}/release/$bin.exe" "$dir/"
+          Copy-Item "target/${{ matrix.target }}/release/pdfdiff.exe" "$dir/"
           Copy-Item readme.md, LICENSE-MIT, LICENSE-APACHE "$dir/"
           Compress-Archive -Path "$dir" -DestinationPath "$dir.zip"
           echo "ASSET=$dir.zip" >> $env:GITHUB_ENV
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
           path: ${{ env.ASSET }}
 
   release:
-    name: Create release
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -92,11 +118,13 @@ jobs:
 
       - uses: ncipollo/release-action@v1
         with:
+          tag: ${{ needs.check.outputs.tag }}
+          name: ${{ needs.check.outputs.tag }}
           artifacts: "artifacts/*"
           generateReleaseNotes: true
+          token: ${{ secrets.GITHUB_TOKEN }}
 
   publish:
-    name: Publish to crates.io
     needs: release
     runs-on: ubuntu-latest
     steps:
