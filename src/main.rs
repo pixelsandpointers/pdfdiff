@@ -2,12 +2,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
-/// Produce a PDF with LaTeX changes marked in red.
+/// Produce a PDF with LaTeX changes visually marked.
 ///
 /// Each SOURCE can be a git branch name, a .tex file path, or a project directory.
 /// For directories and branches, the file containing \documentclass is used as the root.
@@ -20,6 +20,12 @@ struct Args {
     modified: String,
     /// Output directory — diff.tex and diff.pdf are written here
     output: PathBuf,
+    /// Colour for inserted text (any xcolor name, e.g. "blue", "green!60!black")
+    #[arg(long, default_value = "green!50!black")]
+    add_color: String,
+    /// Colour for deleted text (any xcolor name, e.g. "red", "red!70!black")
+    #[arg(long, default_value = "red")]
+    del_color: String,
 }
 
 enum Source {
@@ -61,7 +67,7 @@ fn extract_git_branch(branch: &str, dest: &Path) -> Result<()> {
     }
     let dest_str = dest.to_str().context("temp dir path is not valid UTF-8")?;
     let mut tar = Command::new("tar")
-        .args(["-x", "-C", dest_str])
+        .args(["-x", "-f", "-", "-C", dest_str])
         .stdin(Stdio::piped())
         .spawn()
         .context("failed to spawn tar")?;
@@ -87,7 +93,9 @@ fn find_main_tex(dir: &Path) -> Result<PathBuf> {
             if content.contains("%DIF PREAMBLE EXTENSION ADDED BY LATEXDIFF") {
                 return None;
             }
-            content.contains(r"\documentclass").then(|| e.path().to_path_buf())
+            content
+                .contains(r"\documentclass")
+                .then(|| e.path().to_path_buf())
         })
         .collect();
 
@@ -146,26 +154,30 @@ fn copy_dir(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-// Injected just before \begin{document} to override latexdiff's default colours.
-// Both additions and deletions become red; deletions get a strikethrough via ulem's \sout
-// (latexdiff loads ulem when --type=UNDERLINE is used, which is the default).
-const RED_OVERRIDES: &str = concat!(
-    "\n%% pdfdiff: force red for all tracked changes\n",
-    "\\usepackage[normalem]{ulem}\n",
-    "\\usepackage{color}\n",
-    "\\renewcommand{\\DIFadd}[1]{{\\protect\\color{red}#1}}\n",
-    "\\renewcommand{\\DIFdel}[1]{{\\protect\\color{red}\\sout{#1}}}\n",
-    "\\providecommand{\\DIFadd}[1]{{\\protect\\color{red}#1}}\n",
-    "\\providecommand{\\DIFdel}[1]{{\\protect\\color{red}\\sout{#1}}}\n",
-);
+fn make_color_overrides(add_color: &str, del_color: &str) -> String {
+    // \DIFdel uses \sout in text mode but \bcancel in math mode,
+    // because \sout (ulem) does not work inside equation environments.
+    format!(
+        "\n%% pdfdiff: colour overrides\n\
+         \\usepackage[normalem]{{ulem}}\n\
+         \\usepackage{{cancel}}\n\
+         \\usepackage[dvipsnames,svgnames,x11names]{{xcolor}}\n\
+         \\renewcommand{{\\DIFadd}}[1]{{{{\\protect\\color{{{0}}}#1}}}}\n\
+         \\renewcommand{{\\DIFdel}}[1]{{\\ifmmode{{\\color{{{1}}}\\bcancel{{#1}}}}\\else{{{{\\protect\\color{{{1}}}\\sout{{#1}}}}}}\\fi}}\n\
+         \\providecommand{{\\DIFadd}}[1]{{{{\\protect\\color{{{0}}}#1}}}}\n\
+         \\providecommand{{\\DIFdel}}[1]{{\\ifmmode{{\\color{{{1}}}\\bcancel{{#1}}}}\\else{{{{\\protect\\color{{{1}}}\\sout{{#1}}}}}}\\fi}}\n",
+        add_color, del_color,
+    )
+}
 
-fn inject_red(tex: String) -> String {
+fn inject_colors(tex: String, add_color: &str, del_color: &str) -> String {
+    let overrides = make_color_overrides(add_color, del_color);
     if let Some(pos) = tex.find(r"\begin{document}") {
         let mut out = tex;
-        out.insert_str(pos, RED_OVERRIDES);
+        out.insert_str(pos, &overrides);
         out
     } else {
-        format!("{}{}", RED_OVERRIDES, tex)
+        format!("{}{}", overrides, tex)
     }
 }
 
@@ -224,7 +236,10 @@ fn generate_missing_bbls(work_dir: &Path) -> Result<()> {
         .collect::<Vec<_>>();
     let missing = {
         let mut seen = std::collections::HashSet::new();
-        missing.into_iter().filter(|x| seen.insert(x.clone())).collect::<Vec<_>>()
+        missing
+            .into_iter()
+            .filter(|x| seen.insert(x.clone()))
+            .collect::<Vec<_>>()
     };
 
     if missing.is_empty() {
@@ -232,10 +247,8 @@ fn generate_missing_bbls(work_dir: &Path) -> Result<()> {
     }
 
     // Find the bibliography style (e.g. \bibliographystyle{ACM-Reference-Format}).
-    let bibstyle = find_in_tex_files(work_dir, |l| {
-        extract_arg(l, r"\bibliographystyle")
-    })
-    .unwrap_or_else(|| "plain".to_string());
+    let bibstyle = find_in_tex_files(work_dir, |l| extract_arg(l, r"\bibliographystyle"))
+        .unwrap_or_else(|| "plain".to_string());
 
     // Find the .bib database name — first try \bibliography{} (possibly commented out),
     // then fall back to any .bib file present in the directory.
@@ -247,7 +260,9 @@ fn generate_missing_bbls(work_dir: &Path) -> Result<()> {
         std::fs::read_dir(work_dir).ok()?.find_map(|e| {
             let e = e.ok()?;
             let path = e.path();
-            if path.extension()? != "bib" { return None; }
+            if path.extension()? != "bib" {
+                return None;
+            }
             Some(path.file_stem()?.to_str()?.to_string())
         })
     });
@@ -266,12 +281,10 @@ fn generate_missing_bbls(work_dir: &Path) -> Result<()> {
 
         // Write a minimal .aux that tells bibtex everything it needs.
         // \citation{*} is the bibtex equivalent of \nocite{*}: include all entries.
-        let aux = format!(
-            "\\relax\n\\bibdata{{{bib_db}}}\n\\bibstyle{{{bibstyle}}}\n\\citation{{*}}\n"
-        );
+        let aux =
+            format!("\\relax\n\\bibdata{{{bib_db}}}\n\\bibstyle{{{bibstyle}}}\n\\citation{{*}}\n");
         let aux_path = work_dir.join(format!("{stem}.aux"));
-        std::fs::write(&aux_path, aux)
-            .with_context(|| format!("writing stub {stem}.aux"))?;
+        std::fs::write(&aux_path, aux).with_context(|| format!("writing stub {stem}.aux"))?;
 
         let status = Command::new("bibtex")
             .arg(stem)
@@ -301,8 +314,16 @@ fn run_pdflatex(work_dir: &Path, tex_file: &str, interactive: bool) -> bool {
     Command::new("pdflatex")
         .args([&format!("-interaction={mode}"), tex_file])
         .current_dir(work_dir)
-        .stdout(if interactive { Stdio::inherit() } else { Stdio::null() })
-        .stderr(if interactive { Stdio::inherit() } else { Stdio::null() })
+        .stdout(if interactive {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
+        .stderr(if interactive {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
@@ -365,7 +386,13 @@ fn prebuild(work_dir: &Path, main_tex: &str) -> Result<()> {
     Ok(())
 }
 
-fn run_latexdiff(old_tex: &Path, new_tex: &Path, out_tex: &Path) -> Result<()> {
+fn run_latexdiff(
+    old_tex: &Path,
+    new_tex: &Path,
+    out_tex: &Path,
+    add_color: &str,
+    del_color: &str,
+) -> Result<()> {
     let mut cmd = Command::new("latexdiff");
 
     // --flatten inlines \input / \include so the diff is self-contained;
@@ -394,9 +421,8 @@ fn run_latexdiff(old_tex: &Path, new_tex: &Path, out_tex: &Path) -> Result<()> {
 
     let diff =
         String::from_utf8(output.stdout).context("latexdiff output contains non-UTF-8 bytes")?;
-    let patched = inject_red(diff);
-    std::fs::write(out_tex, patched)
-        .with_context(|| format!("writing {}", out_tex.display()))?;
+    let patched = inject_colors(diff, add_color, del_color);
+    std::fs::write(out_tex, patched).with_context(|| format!("writing {}", out_tex.display()))?;
     Ok(())
 }
 
@@ -488,7 +514,13 @@ fn main() -> Result<()> {
 
     let diff_tex = args.output.join("diff.tex");
     println!("Running latexdiff...");
-    run_latexdiff(&orig_tex, &mod_tex, &diff_tex)?;
+    run_latexdiff(
+        &orig_tex,
+        &mod_tex,
+        &diff_tex,
+        &args.add_color,
+        &args.del_color,
+    )?;
 
     println!("Compiling diff PDF...");
     let pdf = compile_pdf(&args.output)?;

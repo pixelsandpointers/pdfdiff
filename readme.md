@@ -1,13 +1,13 @@
 # pdfdiff
 
-Produces a PDF from two LaTeX sources with all changes marked in red — additions in red, deletions in red strikethrough.
+Produces a PDF from two LaTeX sources with all changes visually marked — insertions in dark green, deletions in red strikethrough by default. Both colours are configurable.
 
 Wraps [`latexdiff`](https://ctan.org/pkg/latexdiff) and handles the full build pipeline: bibliography generation, multi-file projects, and arXiv-style embedded `.bbl` files.
 
 ## Usage
 
 ```
-pdfdiff <original> <modified> <output-dir>
+pdfdiff [OPTIONS] <original> <modified> <output-dir>
 ```
 
 Each source can be:
@@ -21,6 +21,15 @@ Each source can be:
 For directories and branches, the file containing `\documentclass` is used as the root automatically.
 
 `diff.tex` and `diff.pdf` are written to `<output-dir>`.
+
+### Options
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--add-color <COLOR>` | `green!50!black` | Colour for inserted text |
+| `--del-color <COLOR>` | `red` | Colour for deleted text |
+
+Colors accept any [`xcolor`](https://ctan.org/pkg/xcolor) expression: named colors (`blue`, `orange`), DVIPSNames (`NavyBlue`, `ForestGreen`), or mixed expressions (`red!70!black`, `blue!50!white`).
 
 ### Examples
 
@@ -36,9 +45,14 @@ pdfdiff old/main.tex new/main.tex out/
 
 # Mix and match
 pdfdiff main paper-v2/ out/
+
+# Custom colours
+pdfdiff --add-color blue --del-color orange old.tex new.tex out/
 ```
 
 ## Requirements
+
+Works on Linux and macOS. Windows 10+ should be supported as long as the dependencies are installed.
 
 Required:
 
@@ -63,7 +77,7 @@ cargo install pdfdiff
 2. The modified project is copied into `<output-dir>` so all relative asset paths work.
 3. The modified source is pre-built (`pdflatex` + bibliography tool) to generate `.bbl` and other artifacts before the diff is compiled.
 4. `latexdiff` produces `diff.tex` with change markup.
-5. Red colour overrides are injected: both additions and deletions render in red (deletions get a strikethrough via `\sout`).
+5. Colour overrides are injected just before `\begin{document}`: insertions are coloured, deletions get a strikethrough — `\sout` in text mode, `\bcancel` in math mode (since `\sout` does not work inside equation environments).
 6. `diff.tex` is compiled twice with `pdflatex` to resolve cross-references.
 
 ### arXiv projects
