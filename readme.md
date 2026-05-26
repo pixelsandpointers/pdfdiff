@@ -66,6 +66,7 @@ Optional but recommended:
 - `bibtex` / `biber` — required if the project has a bibliography
 
 ## Installation
+Either download the latest release, or if you have `cargo` installed you can run:
 
 ```sh
 cargo install pdfdiff
