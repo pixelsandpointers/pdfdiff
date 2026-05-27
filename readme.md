@@ -7,7 +7,7 @@ Wraps [`latexdiff`](https://ctan.org/pkg/latexdiff) and handles the full build p
 ## Usage
 
 ```
-pdfdiff [OPTIONS] <original> <modified> <output-dir>
+pdfdiff [OPTIONS] <original> <modified>
 ```
 
 Each source can be:
@@ -19,23 +19,17 @@ Each source can be:
 | Project directory | `paper/` |
 
 For directories and branches, the file containing `\documentclass` is used as the root automatically.  
-`diff.tex` and `diff.pdf` are written to `<output-dir>`.
+`diff.tex` and `diff.pdf` are written to `./diff/` by default, or to the directory specified with `--output`.
 
 ### Disclaimer
-**You are strongly encouraged to not use the source directory of your entry tex file as an output path. For example, if you have active changes in your current branch and you run:**
-```
-pdfdiff main (branch) revision (current branch) . (path where your tex project lives)
-```
-**You will lose the active changes, because copies with `git archive` are created and diffed in your LaTeX project's path and therefore overwritten. Instead run:**
-```
-pdfdiff main (branch) revision (current branch) diff/ (a separate directory will be created and cannot overwrite your data)
-```
-
+**Never use your active project directory as the output path.** The modified source is copied into the output directory during the build — any existing files there can be overwritten.
 
 ### Options
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--output <DIR>` | `./diff/` | Directory to write `diff.tex` and `diff.pdf` |
+| `--no-cleanup` | — | Keep intermediate build files in the output directory |
 | `--add-color <COLOUR>` | `green!50!black` | Colour for inserted text |
 | `--del-color <COLOUR>` | `red` | Colour for deleted text |
 
@@ -44,20 +38,23 @@ Colours accept any [`xcolor`](https://ctan.org/pkg/xcolor) expression: named col
 ### Examples
 
 ```sh
-# Compare two git branches and their latest commits
-pdfdiff main feature-branch out/
+# Compare two git branches, output to ./diff/
+pdfdiff main feature-branch
 
 # Compare two directories
-pdfdiff paper-v1/ paper-v2/ out/
+pdfdiff paper-v1/ paper-v2/
 
 # Compare specific .tex files
-pdfdiff old/main.tex new/main.tex out/
+pdfdiff old/main.tex new/main.tex
 
-# Mix and match
-pdfdiff main paper-v2/ out/
+# Write output to a custom directory
+pdfdiff main feature-branch --output out/
+
+# Keep all intermediate build files
+pdfdiff main feature-branch --no-cleanup
 
 # Custom colours
-pdfdiff --add-color blue --del-color orange old.tex new.tex out/
+pdfdiff --add-color blue --del-color orange old.tex new.tex
 ```
 
 ## Requirements
@@ -85,7 +82,7 @@ cargo install pdfdiff
 ## How it works
 
 1. Each source is resolved to a root `.tex` file (extracting git branches via `git archive` into a temp directory as needed).
-2. The modified project is copied into `<output-dir>` so all relative asset paths work.
+2. The modified project is copied into the output directory so all relative asset paths work.
 3. The modified source is pre-built (`pdflatex` + bibliography tool) to generate `.bbl` and other artifacts before the diff is compiled.
 4. `latexdiff` produces `diff.tex` with change markup.
 5. Colour overrides are injected just before `\begin{document}`: insertions are coloured, deletions get a strikethrough — `\sout` in text mode, `\bcancel` in math mode (since `\sout` does not work inside equation environments).
