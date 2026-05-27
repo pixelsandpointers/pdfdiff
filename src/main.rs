@@ -18,14 +18,18 @@ struct Args {
     original: String,
     /// Modified version: git branch, .tex file, or project directory
     modified: String,
-    /// Output directory — diff.tex and diff.pdf are written here
-    output: PathBuf,
+    /// Output directory — diff.tex and diff.pdf are written here (default: ./diff/)
+    #[arg(long)]
+    output: Option<PathBuf>,
     /// Colour for inserted text (any xcolor name, e.g. "blue", "green!60!black")
     #[arg(long, default_value = "green!50!black")]
     add_color: String,
     /// Colour for deleted text (any xcolor name, e.g. "red", "red!70!black")
     #[arg(long, default_value = "red")]
     del_color: String,
+    /// Skip cleanup of intermediate build files in the output directory
+    #[arg(long)]
+    no_cleanup: bool,
 }
 
 enum Source {
@@ -454,11 +458,47 @@ fn require(tool: &str) -> Result<()> {
     Ok(())
 }
 
+fn cleanup_output_dir(output_dir: &Path) -> Result<()> {
+    let keep = ["diff.tex", "diff.pdf"];
+    for entry in WalkDir::new(output_dir)
+        .min_depth(1)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        let path = entry.path();
+        if path.is_dir() {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !keep.contains(&name) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    // Remove now-empty subdirectories (deepest first).
+    let subdirs: Vec<_> = WalkDir::new(output_dir)
+        .min_depth(1)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_dir())
+        .map(|e| e.path().to_path_buf())
+        .collect();
+    for dir in subdirs.into_iter().rev() {
+        let _ = std::fs::remove_dir(&dir);
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
 
     require("latexdiff")?;
     require("pdflatex")?;
+
+    let output_dir = args.output.unwrap_or_else(|| {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("diff")
+    });
 
     let tmp_orig = TempDir::new().context("creating temp dir")?;
     let tmp_mod = TempDir::new().context("creating temp dir")?;
@@ -473,14 +513,14 @@ fn main() -> Result<()> {
     println!("  original : {}", orig_tex.display());
     println!("  modified : {}", mod_tex.display());
 
-    std::fs::create_dir_all(&args.output)
-        .with_context(|| format!("creating output dir {}", args.output.display()))?;
+    std::fs::create_dir_all(&output_dir)
+        .with_context(|| format!("creating output dir {}", output_dir.display()))?;
 
     // Copy the modified project into the output dir so all relative paths
     // (\includegraphics, \input, etc.) resolve correctly at compile time.
     if let Some(assets) = mod_assets {
         println!("Copying project assets...");
-        copy_dir(&assets, &args.output)?;
+        copy_dir(&assets, &output_dir)?;
     }
 
     // Pre-build the modified source to generate all build artifacts (.bbl, .ind, .gls, …).
@@ -488,20 +528,20 @@ fn main() -> Result<()> {
     // file it might \input or reference already exists — no special-casing needed.
     if let Some(main_name) = mod_tex.file_name().and_then(|n| n.to_str()) {
         println!("Pre-building modified source (generating artifacts)...");
-        prebuild(&args.output, main_name)?;
+        prebuild(&output_dir, main_name)?;
     }
 
     // Copy .bbl files from the output dir (which now has the correctly-built bibliography)
     // into the original source dir so that latexdiff --flatten can inline the same
     // bibliography on both sides. Without this the entire .bbl content shows as "added".
     if let Some(orig_dir) = orig_assets.as_deref().or_else(|| orig_tex.parent()) {
-        for entry in WalkDir::new(&args.output)
+        for entry in WalkDir::new(&output_dir)
             .max_depth(3)
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| e.path().extension().map(|x| x == "bbl").unwrap_or(false))
         {
-            let rel = entry.path().strip_prefix(&args.output).unwrap();
+            let rel = entry.path().strip_prefix(&output_dir).unwrap();
             let dest = orig_dir.join(rel);
             if !dest.exists() {
                 if let Some(p) = dest.parent() {
@@ -512,7 +552,7 @@ fn main() -> Result<()> {
         }
     }
 
-    let diff_tex = args.output.join("diff.tex");
+    let diff_tex = output_dir.join("diff.tex");
     println!("Running latexdiff...");
     run_latexdiff(
         &orig_tex,
@@ -523,8 +563,13 @@ fn main() -> Result<()> {
     )?;
 
     println!("Compiling diff PDF...");
-    let pdf = compile_pdf(&args.output)?;
+    compile_pdf(&output_dir)?;
 
-    println!("\nDone!  {}", pdf.display());
+    if !args.no_cleanup {
+        println!("Cleaning up intermediate files...");
+        cleanup_output_dir(&output_dir)?;
+    }
+
+    println!("\nDone!  Output written to: {}", output_dir.display());
     Ok(())
 }
