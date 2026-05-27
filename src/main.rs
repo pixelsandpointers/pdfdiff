@@ -143,7 +143,11 @@ fn resolve_source(source: Source, tmp: &Path) -> Result<(PathBuf, Option<PathBuf
 }
 
 fn copy_dir(src: &Path, dest: &Path) -> Result<()> {
-    for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(src)
+        .into_iter()
+        .filter_entry(|e| e.file_name() != ".git")
+        .filter_map(|e| e.ok())
+    {
         if !entry.file_type().is_file() {
             continue;
         }
@@ -409,6 +413,11 @@ fn run_latexdiff(
              Install it (usually shipped with TeX Live) for full multi-file support."
         );
     }
+
+    // Treat tabular/array/longtable as atomic blocks so latexdiff doesn't try to
+    // inject \DIFaddbeginFL markers inside table rows, which breaks compilation.
+    cmd.arg("--config")
+        .arg(r"PICTUREENV=(?:picture|DIFnomarkup|tabular|longtable|array)[\w\d*@]*");
 
     let output = cmd
         .arg(old_tex)
