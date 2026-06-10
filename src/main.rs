@@ -419,6 +419,9 @@ fn run_latexdiff(
     cmd.arg("--config")
         .arg(r"PICTUREENV=(?:picture|DIFnomarkup|tabular|longtable|array)[\w\d*@]*");
 
+    // Show changes inside \title{}, \abstract{}, and \keywords{}
+    cmd.arg("--append-context2cmd=title,abstract,keywords");
+
     let output = cmd
         .arg(old_tex)
         .arg(new_tex)
