@@ -416,11 +416,10 @@ fn run_latexdiff(
 
     // Treat tabular/array/longtable as atomic blocks so latexdiff doesn't try to
     // inject \DIFaddbeginFL markers inside table rows, which breaks compilation.
-    cmd.arg("--config")
-        .arg(r"PICTUREENV=(?:picture|DIFnomarkup|tabular|longtable|array)[\w\d*@]*");
-
     // Show changes inside \title{}, \abstract{}, and \keywords{}
-    cmd.arg("--append-context2cmd=title,abstract,keywords");
+    cmd.arg("--config")
+        .arg(r"PICTUREENV=(?:picture|DIFnomarkup|tabular|longtable|array)[\w\d*@]*")
+        .arg("--append-context2cmd=title,abstract,keywords");
 
     let output = cmd
         .arg(old_tex)
